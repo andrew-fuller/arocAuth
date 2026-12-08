@@ -11,16 +11,14 @@
 #' @export
 delete_token <- function(token_raw, con_reporting) {
   tryCatch({
-    sql <- paste0(
-      "DECLARE @return_value int\n",
-      "EXEC @return_value = [dbo].[_sp_DeleteShinyToken]\n",
-      "@TokenToDelete = N'", token_raw, "'\n",
-      "SELECT 'Return Value' = @return_value"
+    pool::dbExecute(
+      con_reporting,
+      "EXEC [dbo].[_sp_DeleteShinyToken] @TokenToDelete = ?",
+      params = list(as.character(token_raw)[1])
     )
-    pool::dbExecute(con_reporting, sql)
     message("[arocAuth] Token deleted successfully.")
   }, error = function(e) {
-    message("[arocAuth] Warning: Token deletion failed: ", e$message)
+    message("[arocAuth] Warning: Token deletion failed: ", sanitize_log_error(e))
   })
   invisible(NULL)
 }

@@ -40,7 +40,7 @@ resolve_hospital_ids <- function(json_data,
       ))
     }
 
-    # Log full payload before any filtering
+    # Log non-sensitive access summary before filtering
     all_user_type_ids <- vapply(
       parsed$access,
       function(acc) as.integer(acc$UserTypeId %||% NA_integer_),
@@ -53,7 +53,6 @@ resolve_hospital_ids <- function(json_data,
       paste(all_user_type_ids, collapse = ", "),
       paste(allowed_user_types, collapse = ", ")
     ))
-    message("[arocAuth] Full JSON payload: ", json_data)
 
     # Detect internal (admin) category before UserType filtering
     is_internal <- detect_internal_category(parsed)

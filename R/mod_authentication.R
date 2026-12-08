@@ -68,16 +68,17 @@ mod_authentication_server <- function(
       query <- shiny::parseQueryString(parent_session$clientData$url_search)
       names(query) <- tolower(names(query))
       message(
-        "[arocAuth] Query: ",
-        paste(names(query), query, sep = "=", collapse = ", ")
+        "[arocAuth] Query keys: ",
+        if (length(query) > 0) paste(names(query), collapse = ", ") else "<none>"
       )
 
       token_val <- as.character(query[["token"]])
 
       # Guard: no token
+      app_label <- app_config$usertype_flag_col %||% app_config$orglist_flag_col %||% "unknown"
       if (is.null(token_val) || is.na(token_val) || length(token_val) == 0) {
         if (length(query) == 0) {
-          message("[arocAuth] Authentication failed: No query string found.")
+          message(format_auth_audit("failed", app = app_label, reason = "missing_token"))
           shinyalert::shinyalert(
             "Login Failed: Token not found.",
             type = "error",
@@ -99,28 +100,12 @@ mod_authentication_server <- function(
         )
       }
 
-      # Token validation
+      # Token validation (single-row SQL lookup; never collect all live tokens)
       message("[arocAuth] Starting validation for token...")
-      tokenurl <- con_ArocOnline |>
-        dplyr::tbl("DataVisToken") |>
-        dplyr::collect()
+      uname <- lookup_datavis_token(token_val, con_ArocOnline)
 
-      Token_clean <- gsub("=", "", tokenurl$Token)
-      query_val <- as.character(query[[1]])
-
-      uname <- dplyr::filter(
-        tokenurl,
-        query_val == gsub("=", "", tokenurl$Token)
-      )
-
-      if (nrow(uname) > 0) {
-        user_settings$username <- uname$UserName[1]
-        token_info$raw_token <- uname$Token[1]
-        message(sprintf("[arocAuth] User: %s", uname$UserName[1]))
-      }
-
-      if (!(query_val %in% as.vector(Token_clean))) {
-        message("[arocAuth] Authentication failed: Token is invalid.")
+      if (nrow(uname) == 0) {
+        message(format_auth_audit("failed", app = app_label, reason = "invalid_token"))
         shinyalert::shinyalert(
           "Login Failed",
           type = "error",
@@ -132,14 +117,11 @@ mod_authentication_server <- function(
         return()
       }
 
+      user_settings$username <- uname$UserName[1]
+      token_info$raw_token <- uname$Token[1]
+
       # Token is valid — resolve access
       message("[arocAuth] Token is valid. Resolving access...")
-      message(
-        "[arocAuth] Raw JsonData for user '",
-        uname$UserName[1],
-        "': ",
-        uname$JsonData[1]
-      )
 
       result <- resolve_hospital_ids(
         json_data = uname$JsonData[1],
@@ -150,7 +132,7 @@ mod_authentication_server <- function(
 
       # Internal user promotion: category "I" found in payload
       if (isTRUE(result$is_internal)) {
-        message("[arocAuth] Internal user detected: ", uname$UserName[1])
+        message("[arocAuth] Internal user detected.")
         token_info$is_admin <- TRUE
         user_settings$username <- uname$UserName[1]
         user_settings$access_ids <- as.integer(app_config$admin_hospital_ids)
@@ -168,7 +150,7 @@ mod_authentication_server <- function(
           inputId = "user_loaded",
           value = TRUE
         )
-        message("[arocAuth] Internal (admin) user authenticated: ", uname$UserName[1])
+        message(format_auth_audit("success", user = uname$UserName[1], app = app_label, role = "internal"))
 
         shinyalert::shinyalert(
           paste0("Welcome: ", uname$UserName[1]),
@@ -181,7 +163,7 @@ mod_authentication_server <- function(
         )
       } else if (!is.null(result$error) || length(result$hospital_ids) == 0) {
         err_msg <- result$error %||% "No valid access found"
-        message(sprintf("[arocAuth] Access denied: %s", err_msg))
+        message(format_auth_audit("denied", user = uname$UserName[1], app = app_label, reason = err_msg))
         shinyalert::shinyalert(
           title = "Access Denied",
           text = "You do not have the required access for this application.",
@@ -200,9 +182,8 @@ mod_authentication_server <- function(
         }
 
         message(sprintf(
-          "[arocAuth] Resolved %d hospital ID(s): %s",
-          length(result$hospital_ids),
-          paste(result$hospital_ids, collapse = ", ")
+          "[arocAuth] Resolved %d hospital ID(s).",
+          length(result$hospital_ids)
         ))
 
         # Flip user_loaded switch
@@ -211,7 +192,13 @@ mod_authentication_server <- function(
           inputId = "user_loaded",
           value = TRUE
         )
-        message("[arocAuth] Token successful for user: ", uname$UserName[1])
+        message(format_auth_audit(
+          "success",
+          user = uname$UserName[1],
+          app = app_label,
+          role = "standard",
+          hospitals = length(result$hospital_ids)
+        ))
 
         shinyalert::shinyalert(
           paste0("Welcome: ", uname$UserName[1]),
